@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <title>Gesture Controlled Presentation (Fist → Next)</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+
+  <!-- Reveal.js (CDN) -->
+  <link rel="stylesheet" href="https://unpkg.com/reveal.js@4/dist/reveal.css">
+  <link rel="stylesheet" href="https://unpkg.com/reveal.js@4/dist/theme/black.css" id="theme">
+  <style>
+    /* 화면 우측 상단에 상태 표시 */
+    #status {
+      position: fixed;
+      right: 12px;
+      top: 12px;
+      background: rgba(0,0,0,0.6);
+      color: white;
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-family: Arial, sans-serif;
+      z-index: 9999;
+    }
+    #cameraPreview { display: none; } /* 비디오 숨겨도 됨 */
+    #overlay {
+      position: fixed;
+      left: 12px;
+      top: 12px;
+      z-index: 9998;
+      font-family: Arial, sans-serif;
+      background: rgba(255,255,255,0.2);
+      padding: 6px 8px;
+      border-radius: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div id="status">모델 로딩 중...</div>
+  <div id="overlay">Fist prob: <span id="prob">-</span></div>
+
+  <div class="reveal">
+    <div class="slides">
+      <section>
+        <h1>제스처로 넘기는 발표</h1>
+        <p>주먹을 쥐면 다음 슬라이드로 넘어갑니다.</p>
+      </section>
+      <section>
+        <h2>슬라이드 2</h2>
+        <p>잘 동작하나요?</p>
+      </section>
+      <section>
+        <h2>슬라이드 3</h2>
+        <p>끝</p>
+      </section>
+    </div>
+  </div>
+
+  <!-- Reveal.js -->
+  <script src="https://unpkg.com/reveal.js@4/dist/reveal.js"></script>
+
+  <!-- Teachable Machine Image Library -->
+  <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
+
+  <script>
+  // ----------------- 설정 (필요하면 조정) -----------------
+  const MODEL_PATH = 'model/'; // model.json, metadata.json 이 있는 폴더
+  const FIST_CLASS_NAME = 'fist'; // Teachable Machine에서 사용한 클래스 이름 (대소문자 구별 가능)
+  const PROB_THRESHOLD = 0.85;   // 주먹 인식 확률 임계값
+  const REQUIRED_CONSECUTIVE = 8; // 연속 프레임 수 (카메라 FPS에 따라 조정)
+  const COOLDOWN_MS = 1500;      // 트리거 후 재발동 대기 시간 (ms)
+  // -------------------------------------------------------
+
+  // Reveal 초기화
+  Reveal.initialize({ hash: true });
+
+  let model, webcam;
+  let consecutiveCount = 0;
+  let lastTrigger = 0;
+
+  const statusEl = document.getElementById('status');
+  const probEl = document.getElementById('prob');
+
+  async function init() {
+    try {
+      statusEl.innerText = '모델 로드 중...';
+      const modelURL = MODEL_PATH + 'model.json';
+      const metadataURL = MODEL_PATH + 'metadata.json';
+      model = await tmImage.load(modelURL, metadataURL);
+
+      statusEl.innerText = '웹캠 설정 중... (브라우저에서 카메라 권한 요청이 나타납니다)';
+      // webcam(width, height, flip)
+      webcam = new tmImage.Webcam(320, 240, true);
+      await webcam.setup(); // 사용자에게 카메라 권한 요청
+      await webcam.play();
+
+      // 비디오 요소가 필요하면 아래로 붙일 수 있음
+      const videoEl = webcam.canvas; // 웹캠 프레임이 그려진 canvas
+      videoEl.id = 'cameraPreview';
+      document.body.appendChild(videoEl);
+
+      statusEl.innerText = '추론 시작 중...';
+      window.requestAnimationFrame(loop);
+    } catch (err) {
+      console.error(err);
+      statusEl.innerText = '오류 발생: ' + err.message;
+    }
+  }
+
+  async function loop() {
+    webcam.update(); // canvas에 현재 프레임 그림
+    await predict();
+    window.requestAnimationFrame(loop);
+  }
+
+  async function predict() {
+    // model.predict(canvas) 반환: [{className, probability}, ...]
+    const predictions = await model.predict(webcam.canvas);
+    // 가장 높은 확률을 갖는 클래스 찾기
+    let fistProb = 0;
+    for (const p of predictions) {
+      if (p.className.toLowerCase() === FIST_CLASS_NAME.toLowerCase()) {
+        fistProb = p.probability;
+        break;
+      }
+    }
+    probEl.innerText = (fistProb*100).toFixed(1) + '%';
+
+    const now = Date.now();
+    if (fistProb >= PROB_THRESHOLD) {
+      consecutiveCount++;
+    } else {
+      consecutiveCount = 0;
+    }
+
+    // 연속 조건 만족 && cooldown 지남 -> 다음 슬라이드
+    if (consecutiveCount >= REQUIRED_CONSECUTIVE && (now - lastTrigger) > COOLDOWN_MS) {
+      lastTrigger = now;
+      consecutiveCount = 0;
+      statusEl.innerText = '주먹 인식! 다음 슬라이드로 이동합니다.';
+      Reveal.next();
+      // 시각적 피드백 잠깐 보여주기
+      setTimeout(()=> statusEl.innerText = '대기 중... 주먹을 쥐면 다음으로 이동합니다.' , 800);
+    }
+  }
+
+  // 페이지 로드되면 초기화
+  window.addEventListener('load', init);
+  </script>
+</body>
+</html>
